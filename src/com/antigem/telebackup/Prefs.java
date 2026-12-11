@@ -27,4 +27,10 @@ public class Prefs {
 
     public String lastResult() { return sp.getString("lastresult", ""); }
     public void lastResult(String v) { sp.edit().putString("lastresult", v).apply(); }
+
+    public boolean autoUpdate() { return sp.getBoolean("autoupdate", true); }
+    public void autoUpdate(boolean v) { sp.edit().putBoolean("autoupdate", v).apply(); }
+
+    public long lastUpdateCheck() { return sp.getLong("lastupdcheck", 0L); }
+    public void lastUpdateCheck(long v) { sp.edit().putLong("lastupdcheck", v).apply(); }
 }

@@ -29,6 +29,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,11 +48,13 @@ public class MainActivity extends Activity {
 
     Prefs p;
     EditText tokenIn, chatIn;
-    TextView botStatus, runStatus, logView, accessStatus, statsView;
+    TextView botStatus, runStatus, logView, accessStatus, statsView, updStatus;
     ScrollView logScroll;
     ProgressBar bar;
     Switch swPreview;
     Switch startSw;
+    Switch autoUpd;
+    File pendingApk;
     final LinkedHashMap<String, Switch> sels = new LinkedHashMap<>();
 
     Handler ui = new Handler(Looper.getMainLooper());
@@ -280,8 +283,31 @@ public class MainActivity extends Activity {
         c3.addView(statsView);
         root.addView(c3);
 
-        // ---------------- Card 4: info ----------------
-        LinearLayout c4 = card("4 \u00b7 Notes");
+        // ---------------- Card 4: update ----------------
+        LinearLayout cUpd = card("4 \u00b7 App update");
+        updStatus = text("Installed: v" + Updater.currentVersion(this), 12, false, C_SUB);
+        updStatus.setPadding(0, dp(6), 0, 0);
+        cUpd.addView(updStatus);
+        LinearLayout rUpd = row();
+        rUpd.addView(btn("Check update", C_ACC, v -> checkUpdate(true)));
+        cUpd.addView(rUpd);
+
+        autoUpd = new Switch(this);
+        autoUpd.setText("Auto check on app open");
+        autoUpd.setTextSize(13);
+        autoUpd.setTextColor(C_TXT);
+        autoUpd.setChecked(p.autoUpdate());
+        autoUpd.setPadding(0, dp(6), 0, dp(6));
+        autoUpd.setOnCheckedChangeListener((b, v) -> p.autoUpdate(v));
+        cUpd.addView(autoUpd);
+
+        TextView updHint = text("GitHub e notun release dile app khullei update offer korbe. Download kora APK er signature verify kore tarpor install hoy \u2014 fake APK install hobe na.", 11, false, C_SUB);
+        updHint.setPadding(0, dp(4), 0, 0);
+        cUpd.addView(updHint);
+        root.addView(cUpd);
+
+        // ---------------- Card 5: info ----------------
+        LinearLayout c4 = card("5 \u00b7 Notes");
         TextView note = text(
                 "\u2022 File gulo bot er songe chat e jome thake (Saved Messages er moto).\n"
                         + "\u2022 Telegram bot limit 50MB/file \u2014 tar cheye boro file 45MB part kore pathano hoy, sesh e merge instruction ashe.\n"
@@ -503,6 +529,71 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void checkUpdate(boolean manual) {
+        if (updStatus == null) return;
+        updStatus.setText("Checking GitHub\u2026");
+        Updater.check(this, (info, err) -> ui.post(() -> {
+            p.lastUpdateCheck(System.currentTimeMillis());
+            if (err != null) {
+                updStatus.setText("\u26a0 " + err);
+                if (manual) toast("Check fail: " + err);
+                return;
+            }
+            String cur = Updater.currentVersion(this);
+            if (Updater.newer(info.version, cur)) {
+                updStatus.setText("New version: v" + info.version);
+                showUpdateDialog(info);
+            } else {
+                updStatus.setText("\u2705 Latest (v" + cur + ")");
+                if (manual) toast("Latest version e achen");
+            }
+        }));
+    }
+
+    private void showUpdateDialog(Updater.Info info) {
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 1500) notes = notes.substring(0, 1500) + "\u2026";
+        String size = info.size > 0 ? "\n\nSize: " + Util.human(info.size) : "";
+        new AlertDialog.Builder(this)
+                .setTitle("Update v" + info.version)
+                .setMessage(notes + size)
+                .setPositiveButton("Download & install", (d, w) -> downloadUpdate(info))
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    private void downloadUpdate(Updater.Info info) {
+        updStatus.setText("Downloading v" + info.version + "\u2026");
+        Updater.download(this, info,
+                (done, total) -> ui.post(() -> updStatus.setText("Downloading\u2026 " + Util.human(done)
+                        + (total > 0 ? " / " + Util.human(total) : ""))),
+                (apk, err) -> ui.post(() -> {
+                    if (err != null) {
+                        updStatus.setText("\u274c " + err);
+                        toast("Update fail: " + err);
+                        return;
+                    }
+                    updStatus.setText("\u2705 v" + info.version + " downloaded");
+                    pendingApk = apk;
+                    tryInstall();
+                }));
+    }
+
+    private void tryInstall() {
+        if (pendingApk == null || !pendingApk.exists()) return;
+        if (!Updater.canInstall(this)) {
+            toast("Install permission din");
+            Updater.openInstallSettings(this);
+            return;
+        }
+        try {
+            Updater.install(this, pendingApk);
+            pendingApk = null;
+        } catch (Exception e) {
+            updStatus.setText("\u274c Install fail: " + e.getMessage());
+        }
+    }
+
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
@@ -524,6 +615,15 @@ public class MainActivity extends Activity {
         }
         if (botStatus != null && !p.botUser().isEmpty() && p.token().isEmpty()) {
             botStatus.setText("Bot: @" + p.botUser());
+        }
+        if (updStatus != null) {
+            String last = p.lastUpdateCheck() > 0 ? " \u00b7 checked " + Util.date(p.lastUpdateCheck()) : "";
+            updStatus.setText("Installed: v" + Updater.currentVersion(this) + last);
+        }
+        if (pendingApk != null) tryInstall();
+        long now = System.currentTimeMillis();
+        if (p.autoUpdate() && now - p.lastUpdateCheck() > 3 * 60 * 60 * 1000L) {
+            checkUpdate(false);
         }
     }
 

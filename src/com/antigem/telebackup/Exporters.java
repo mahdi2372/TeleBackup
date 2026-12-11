@@ -73,7 +73,7 @@ public class Exporters {
                 w.println("Storage total: " + Util.human(s.getTotalBytes()));
                 w.println("Storage free: " + Util.human(s.getAvailableBytes()));
             } catch (Exception ignored) { }
-            w.println("App: TeleBackup 1.1");
+            w.println("App: TeleBackup " + Updater.currentVersion(c));
             w.close();
             addFile(out, c, info, "TeleBackup/device-info.txt");
         } catch (Exception e) {

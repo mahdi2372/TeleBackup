@@ -20,6 +20,19 @@ Files are sent with `sendDocument` (original quality) to the chat of a Telegram 
 3. **Grant all-files access** (WhatsApp / whole storage er jonno).
 4. Sources select kore **Start backup**.
 
+## Auto update
+
+On open (throttled to once per 3 h) the app calls
+`https://api.github.com/repos/mahdi2372/TeleBackup/releases/latest`, compares the tag with its
+own version, and offers **Download & install**. The downloaded APK is checked against the
+installed app's signing certificate before the installer is opened, so a tampered APK is rejected.
+
+Stock Android always shows the system install prompt — silent self-update needs root/device-owner.
+Note: in Android settings the app needs *Install unknown apps* allowed once.
+
+Release flow: `gh release create vX.Y TeleBackup.apk` — the app picks up the newest non-prerelease
+release automatically.
+
 ## Limits and big files
 
 - Telegram Bot API: max **50 MB per upload**. Files bigger than 45 MB are sent as
