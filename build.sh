@@ -1,6 +1,7 @@
 #!/data/user/0/ai.antigem/files/usr/bin/bash
 # Build TeleBackup.apk without Gradle (aapt2 + javac + d8 + apksigner).
 set -e
+set -o pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PREFIX="${PREFIX:-/data/data/ai.antigem/files/usr}"
@@ -30,15 +31,18 @@ echo "==> aapt2 link"
     --java "$OUT/gen" \
     --min-sdk-version 23 \
     --target-sdk-version 34 \
-    --version-code 1 \
-    --version-name 1.0
+    --version-code 2 \
+    --version-name 1.1
 
 echo "==> javac"
 find "$OUT/gen" "$ROOT/src" -name "*.java" > "$OUT/sources.txt"
-javac -source 11 -target 11 -encoding UTF-8 \
+if ! javac -source 11 -target 11 -encoding UTF-8 \
     -classpath "$ANDROID_JAR" \
     -d "$OUT/classes" \
-    @"$OUT/sources.txt" 2>&1 | grep -v "bootstrap class path" || true
+    @"$OUT/sources.txt" > "$OUT/javac.log" 2>&1; then
+    cat "$OUT/javac.log"
+    exit 1
+fi
 
 echo "==> d8"
 find "$OUT/classes" -name "*.class" > "$OUT/classes.txt"

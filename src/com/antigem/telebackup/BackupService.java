@@ -21,13 +21,16 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class BackupService extends Service {
     public static final String ACTION_START = "com.antigem.telebackup.START";
     public static final String ACTION_STOP = "com.antigem.telebackup.STOP";
     public static final String EXTRA_PREVIEW = "preview";
     public static final int NOTIF_ID = 42;
-    static final long LIMIT = 50L * 1024 * 1024 - 1024 * 1024;
+
+    /** Bot API hard limit is 50 MB; keep headroom for multipart overhead. */
+    static final long PART = 45L * 1024 * 1024;
 
     private final BackupBus.S st = BackupBus.state;
     private volatile boolean stopped = false;
@@ -97,7 +100,7 @@ public class BackupService extends Service {
             if (!preview) {
                 try {
                     tg.sendMessage("\ud83d\ude80 <b>TeleBackup</b> shuru hoyeche\n" + Util.date(System.currentTimeMillis())
-                            + "\nFile ashte thakbe\u2026");
+                            + "\nBoro file gulo 45MB part kore pathano hobe\u2026");
                 } catch (Exception ignored) { }
             }
 
@@ -121,35 +124,25 @@ public class BackupService extends Service {
             st.addLog("\ud83d\udce6 " + items.size() + " files \u00b7 " + Util.human(totalBytes));
 
             if (preview) {
-                st.addLog("\ud83d\udc40 Preview only \u2014 kichu upload hoyni.");
+                int big = 0;
+                for (Scanner.Item it : items) if (it.size > PART) big++;
+                st.addLog("\ud83d\udc40 Preview only \u2014 kichu upload hoyni. " + big + " files split hobe.");
                 return;
             }
 
             Ledger ledger = new Ledger(this);
-            st.addLog("\u2705 Already in Telegram: " + ledger.size() + " files");
+            st.addLog("\u2705 Already in Telegram: " + ledger.size() + " parts");
 
-            File skipFile = new File(Exporters.dir(this), "skipped-oversize.txt");
-            PrintWriter skip = null;
-            try {
-                skip = new PrintWriter(new OutputStreamWriter(new FileOutputStream(skipFile), "UTF-8"));
-                skip.println("Files larger than 50 MB (Telegram Bot API limit)");
-            } catch (Exception ignored) { }
-
+            List<String> splitLines = new ArrayList<>();
             st.phase = "Uploading";
+
             for (Scanner.Item it : items) {
                 if (stopped || st.stop) { st.addLog("\u23f9 Stopped by user."); break; }
-                if (it.size >= LIMIT) {
-                    st.oversize++;
-                    st.skipped++;
-                    if (skip != null) skip.println(it.size + "\t" + it.label);
-                    continue;
-                }
-                if (ledger.has(it.key(), it.size)) {
-                    st.skipped++;
-                    continue;
-                }
 
-                st.current = it.label == null ? "" : it.label;
+                String label = it.label == null ? it.key() : it.label;
+                int parts = (int) ((it.size + PART - 1) / PART);
+                if (parts < 1) parts = 1;
+
                 File src = it.path == null ? null : new File(it.path);
                 File tmp = null;
                 if (src == null || !src.exists() || !src.canRead() || src.length() != it.size) {
@@ -157,7 +150,7 @@ public class BackupService extends Service {
                         tmp = copyUri(it.uri);
                         if (tmp == null) {
                             st.failed++;
-                            st.addLog("\u26a0 Cannot read: " + it.label);
+                            st.addLog("\u26a0 Cannot read: " + label);
                             continue;
                         }
                         src = tmp;
@@ -166,35 +159,78 @@ public class BackupService extends Service {
                         continue;
                     }
                 }
-                boolean ok = upload(tg, src, it, ledger);
-                if (tmp != null) tmp.delete();
-                if (ok) {
-                    st.sent++;
-                    st.bytesDone += it.size;
+
+                boolean ok;
+                if (parts == 1) {
+                    st.current = label;
+                    String key = it.key() + "#1/1";
+                    if (ledger.has(key, it.size)) {
+                        st.skipped++;
+                        st.bytesDone += it.size;
+                        ok = true;
+                    } else {
+                        ok = uploadOne(tg, src, 0, it.size, displayName(src.getName(), 120),
+                                caption(it, label, 0, 0, it.size), ledger, key, it.size,
+                                baseCaption(it, label));
+                    }
                 } else {
-                    st.failed++;
+                    st.split++;
+                    String splitLine = label + "\t" + Util.human(it.size) + "\t" + parts + " parts";
+                    ok = true;
+                    String base = displayName(src.getName(), 40);
+                    for (int pi = 0; pi < parts; pi++) {
+                        if (stopped || st.stop) { ok = false; break; }
+                        long off = (long) pi * PART;
+                        long len = Math.min(PART, it.size - off);
+                        String partName = base + ".part" + String.format(Locale.US, "%02dof%02d", pi + 1, parts);
+                        st.current = label + " \u00b7 part " + (pi + 1) + "/" + parts;
+                        String key = it.key() + "#p" + (pi + 1) + "/" + parts;
+                        if (ledger.has(key, len)) {
+                            st.skipped++;
+                            st.bytesDone += len;
+                            continue;
+                        }
+                        String cap = caption(it, label, pi + 1, parts, it.size);
+                        if (pi == 0) {
+                            cap += "\n\ud83e\udde9 <i>Merge:</i> <code>cat \"" + Util.html(base) + ".part\"* &gt; \"" + Util.html(base) + "\"</code>";
+                        }
+                        if (!uploadOne(tg, src, off, len, partName, cap, ledger, key, len, baseCaption(it, label))) {
+                            ok = false;
+                            break;
+                        }
+                        st.current = label;
+                    }
+                    if (ok) splitLines.add(splitLine);
                 }
+
+                if (tmp != null) tmp.delete();
+                if (ok) st.sent++;
+                else st.failed++;
                 notifyProgress();
                 Util.sleep(900);
             }
 
-            if (skip != null) {
-                skip.close();
-                if (st.oversize > 0) {
-                    st.addLog("\u26a0 " + st.oversize + " files > 50MB \u2014 skip list pathachhi");
-                    try {
-                        tg.sendDocument(skipFile, "<b>\u26a0\ufe0f Skipped \u2014 bot 50MB limit</b>\nBoro video gulo Telegram bot diye pathano jay na.", null);
-                    } catch (Exception e) {
-                        st.addLog("skip list upload fail: " + e.getMessage());
-                    }
-                } else {
-                    skipFile.delete();
+            if (!splitLines.isEmpty()) {
+                File list = new File(Exporters.dir(this), "split-files.txt");
+                try {
+                    PrintWriter w = new PrintWriter(new OutputStreamWriter(new FileOutputStream(list), "UTF-8"));
+                    w.println("Files sent in parts (45 MB each). Telegram e sob part download kore ek folder e rekhe merge korun:");
+                    w.println();
+                    for (String s : splitLines) w.println(s);
+                    w.println();
+                    w.println("Linux/Mac:  cat NAME.part\\* > NAME");
+                    w.println("Windows:    copy /b NAME.part01of07+NAME.part02of07+... NAME");
+                    w.close();
+                    tg.sendDocument(list, "<b>\ud83e\udde9 Split files</b> \u2014 merge instructions", null);
+                } catch (Exception e) {
+                    st.addLog("split list upload fail: " + e.getMessage());
                 }
             }
 
             String summary = "\u2705 <b>TeleBackup shesh</b>\n"
-                    + "\ud83d\udce4 Sent: " + st.sent + "\n"
-                    + "\u23ed Skipped (already/size): " + st.skipped + "\n"
+                    + "\ud83d\udce4 Files: " + st.sent + "\n"
+                    + "\ud83e\udde9 Split: " + st.split + "\n"
+                    + "\u23ed Skipped (already): " + st.skipped + "\n"
                     + "\u26a0\ufe0f Failed: " + st.failed + "\n"
                     + "\ud83d\udcbe " + Util.human(st.bytesDone) + "\n"
                     + "\ud83d\udd52 " + Util.date(System.currentTimeMillis());
@@ -202,7 +238,7 @@ public class BackupService extends Service {
             if (st.sent > 0 || st.failed > 0) {
                 try { tg.sendMessage(summary); } catch (Exception ignored) { }
             }
-            st.addLog("\u2705 Done \u2014 " + st.sent + " uploaded, " + st.failed + " failed");
+            st.addLog("\u2705 Done \u2014 " + st.sent + " files, " + st.split + " split, " + st.failed + " failed");
             prefs.lastRun(System.currentTimeMillis());
             prefs.lastResult(st.sent + " files \u00b7 " + Util.human(st.bytesDone));
 
@@ -232,6 +268,33 @@ public class BackupService extends Service {
         }
     }
 
+    /** Filename safe for Telegram: trims and strips path/quotes. */
+    private static String displayName(String name, int max) {
+        if (name == null || name.isEmpty()) name = "file";
+        name = name.replace("/", "_").replace("\\", "_").replace("\"", "_");
+        if (name.length() > max) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot > 0 && name.length() - dot <= 8 ? name.substring(dot) : "";
+            name = name.substring(0, Math.max(1, max - ext.length())) + ext;
+        }
+        return name;
+    }
+
+    private static String baseCaption(Scanner.Item it, String label) {
+        return "\ud83d\udcc1 <b>" + Util.html(Util.shorten(label, 300)) + "</b>\n"
+                + "\ud83d\udcc5 " + Util.date(it.date) + " \u00b7 " + Util.human(it.size);
+    }
+
+    private static String caption(Scanner.Item it, String label, int part, int parts, long size) {
+        String c = baseCaption(it, label);
+        if (parts > 1) {
+            long thisLen = Math.min(PART, size - (long) (part - 1) * PART);
+            c = "\ud83d\udcc1 <b>" + Util.html(Util.shorten(label, 260)) + "</b> \u00b7 <b>part " + part + "/" + parts + "</b>\n"
+                    + "\ud83d\udcc5 " + Util.date(it.date) + " \u00b7 " + Util.human(thisLen) + " of " + Util.human(size);
+        }
+        return c;
+    }
+
     private PendingIntent openIntent() {
         Intent i = new Intent(this, MainActivity.class);
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -239,23 +302,19 @@ public class BackupService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    private boolean upload(Tg tg, File f, Scanner.Item it, Ledger ledger) {
-        long size = f.length();
-        String label = Util.shorten(it.label == null ? f.getName() : it.label, 600);
-        String cap = "\ud83d\udcc1 <b>" + Util.html(label) + "</b>\n"
-                + "\ud83d\udcc5 " + Util.date(it.date) + " \u00b7 " + Util.human(size);
+    private boolean uploadOne(Tg tg, File file, long offset, long length, String filename,
+                              String caption, Ledger ledger, String ledgerKey, long ledgerSize, String labelHint) {
         final long baseBytes = st.bytesDone;
-
         for (int attempt = 1; attempt <= 6; attempt++) {
             if (stopped || st.stop) return false;
             try {
-                tg.sendDocument(f, cap, (sent, total) -> {
+                tg.sendDocument(file, offset, length, filename, caption, (sent, total) -> {
                     st.bytesDone = baseBytes + sent;
                     long now = System.currentTimeMillis();
                     if (now - lastNotifAt > 1200) notifyProgress();
                 });
-                st.bytesDone = baseBytes + size;
-                ledger.mark(it.key(), it.size, f.getName());
+                st.bytesDone = baseBytes + length;
+                ledger.mark(ledgerKey, ledgerSize, filename);
                 return true;
             } catch (Tg.Err e) {
                 if (e.code == 429) {
@@ -265,7 +324,7 @@ public class BackupService extends Service {
                     continue;
                 }
                 if (e.code == 400) {
-                    st.addLog("\u26a0 Rejected " + f.getName() + ": " + e.getMessage());
+                    st.addLog("\u26a0 Rejected " + filename + ": " + e.getMessage());
                     return false;
                 }
                 st.addLog("\u26a0 " + e.code + " " + e.getMessage() + " (try " + attempt + ")");
@@ -281,6 +340,7 @@ public class BackupService extends Service {
                 }
             }
         }
+        st.addLog("\u274c Failed: " + Util.shorten(labelHint, 60));
         return false;
     }
 
@@ -331,7 +391,7 @@ public class BackupService extends Service {
 
     private void notifyProgress() {
         lastNotifAt = System.currentTimeMillis();
-        int pct = st.total > 0 ? (int) Math.min(100, st.sent * 100 / st.total) : 0;
+        int pct = st.bytesTotal > 0 ? (int) Math.min(100, st.bytesDone * 100 / st.bytesTotal) : 0;
         String cur = Util.shorten(st.current, 34);
         String line = st.sent + "/" + st.total + " \u00b7 " + Util.human(st.bytesDone) + " \u00b7 " + cur;
         nm.notify(NOTIF_ID, notif(line, pct));
@@ -344,8 +404,8 @@ public class BackupService extends Service {
             w.println("TeleBackup run report");
             w.println("Started : " + Util.date(st.startedAt));
             w.println("Finished: " + Util.date(System.currentTimeMillis()));
-            w.println("Uploaded: " + st.sent);
-            w.println("Skipped : " + st.skipped + " (of which " + st.oversize + " over 50MB)");
+            w.println("Files   : " + st.sent + " (of which " + st.split + " split into parts)");
+            w.println("Skipped : " + st.skipped);
             w.println("Failed  : " + st.failed);
             w.println("Bytes   : " + Util.human(st.bytesDone) + " / " + Util.human(st.bytesTotal));
             w.close();

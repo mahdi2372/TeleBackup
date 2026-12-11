@@ -15,6 +15,7 @@ public class BackupBus {
         public volatile long failed = 0;
         public volatile long skipped = 0;
         public volatile long oversize = 0;
+        public volatile long split = 0;
         public volatile long bytesTotal = 0;
         public volatile long bytesDone = 0;
 
@@ -29,7 +30,7 @@ public class BackupBus {
             running = true;
             stop = false;
             finished = false;
-            total = sent = failed = skipped = oversize = 0;
+            total = sent = failed = skipped = oversize = split = 0;
             bytesTotal = bytesDone = 0;
             phase = "";
             current = "";

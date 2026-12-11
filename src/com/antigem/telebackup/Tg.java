@@ -120,17 +120,21 @@ public class Tg {
     }
 
     public JSONObject sendDocument(File file, String caption, Progress progress) throws Exception {
+        return sendDocument(file, 0, file.length(), file.getName(), caption, progress);
+    }
+
+    /** Uploads only file[offset .. offset+length) but shows it under the given filename. */
+    public JSONObject sendDocument(File file, long offset, long length, String filename,
+                                   String caption, Progress progress) throws Exception {
         String boundary = "----TBBoundary" + System.currentTimeMillis();
         HttpURLConnection c = (HttpURLConnection) new URL(base + "/sendDocument").openConnection();
         c.setRequestMethod("POST");
         c.setDoOutput(true);
         c.setConnectTimeout(30000);
-        c.setReadTimeout(600000);
+        c.setReadTimeout(900000);
         c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
         c.setChunkedStreamingMode(256 * 1024);
 
-        long total = file.length();
-        long sent = 0;
         try (OutputStream raw = c.getOutputStream();
              BufferedOutputStream out = new BufferedOutputStream(raw, 256 * 1024)) {
             field(out, boundary, "chat_id", chatId);
@@ -139,16 +143,23 @@ public class Tg {
                 field(out, boundary, "parse_mode", "HTML");
             }
             out.write(("--" + boundary + "\r\n").getBytes(UTF8));
-            out.write(("Content-Disposition: form-data; name=\"document\"; filename=\"" + escName(file.getName()) + "\"\r\n").getBytes(UTF8));
+            out.write(("Content-Disposition: form-data; name=\"document\"; filename=\"" + escName(filename) + "\"\r\n").getBytes(UTF8));
             out.write(("Content-Type: " + Util.mime(file.getName()) + "\r\n\r\n").getBytes(UTF8));
             byte[] buf = new byte[64 * 1024];
-            int n;
-            try (FileInputStream in = new FileInputStream(file)) {
-                while ((n = in.read(buf)) > 0) {
+            long sent = 0;
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r");
+            try {
+                raf.seek(offset);
+                while (sent < length) {
+                    int want = (int) Math.min(buf.length, length - sent);
+                    int n = raf.read(buf, 0, want);
+                    if (n < 0) break;
                     out.write(buf, 0, n);
                     sent += n;
-                    if (progress != null) progress.on(sent, total);
+                    if (progress != null) progress.on(sent, length);
                 }
+            } finally {
+                try { raf.close(); } catch (Exception ignored) { }
             }
             out.write("\r\n".getBytes(UTF8));
             out.write(("--" + boundary + "--\r\n").getBytes(UTF8));

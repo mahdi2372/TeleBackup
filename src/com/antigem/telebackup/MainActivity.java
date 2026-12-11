@@ -284,9 +284,9 @@ public class MainActivity extends Activity {
         LinearLayout c4 = card("4 \u00b7 Notes");
         TextView note = text(
                 "\u2022 File gulo bot er songe chat e jome thake (Saved Messages er moto).\n"
-                        + "\u2022 Telegram bot limit: ek file max 50MB. Boro video skip hobe \u2014 list pathano hobe.\n"
+                        + "\u2022 Telegram bot limit 50MB/file \u2014 tar cheye boro file 45MB part kore pathano hoy, sesh e merge instruction ashe.\n"
                         + "\u2022 Bot er rate limit ~1 file/second, tai onek file e somoy lagbe. Screen off holeo cholbe.\n"
-                        + "\u2022 Abar chalale age pathano file skip hobe (resume). 'Reset history' dile abar sob pathabe.\n"
+                        + "\u2022 Abar chalale age pathano file/part skip hobe (resume). 'Reset history' dile abar sob pathabe.\n"
                         + "\u2022 Email/account password backup hoy na \u2014 Android ta dey na, ar deya uchit o na. Account er naam list hoy.",
                 11, false, C_SUB);
         note.setLineSpacing(dp(2), 1f);
@@ -537,7 +537,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             BackupBus.S s = BackupBus.state;
-            int pct = s.total > 0 ? (int) Math.min(100, s.sent * 100 / s.total) : 0;
+            int pct = s.bytesTotal > 0 ? (int) Math.min(100, s.bytesDone * 100 / s.bytesTotal) : 0;
             bar.setProgress(pct);
 
             if (s.running) {
@@ -546,8 +546,8 @@ public class MainActivity extends Activity {
                         + " \u00b7 " + Util.human(s.bytesDone) + " / " + Util.human(s.bytesTotal)
                         + "\n" + s.current);
             } else if (s.finished) {
-                runStatus.setText("\u2705 Shesh \u2014 " + s.sent + " uploaded, " + s.skipped
-                        + " skipped, " + s.failed + " failed \u00b7 " + Util.human(s.bytesDone)
+                runStatus.setText("\u2705 Shesh \u2014 " + s.sent + " files (" + s.split + " split), "
+                        + s.skipped + " skipped, " + s.failed + " failed \u00b7 " + Util.human(s.bytesDone)
                         + "\nLast run: " + Util.date(s.finishedAt));
             } else {
                 String last = p.lastResult();
@@ -561,8 +561,8 @@ public class MainActivity extends Activity {
                 logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
             }
 
-            statsView.setText("Already in Telegram: " + ledgerCount + " files"
-                    + (s.oversize > 0 ? " \u00b7 " + s.oversize + " over 50MB" : ""));
+            statsView.setText("Already in Telegram: " + ledgerCount + " items"
+                    + (s.split > 0 ? " \u00b7 " + s.split + " files split" : ""));
 
             ui.postDelayed(this, 700);
         }

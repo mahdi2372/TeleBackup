@@ -20,11 +20,21 @@ Files are sent with `sendDocument` (original quality) to the chat of a Telegram 
 3. **Grant all-files access** (WhatsApp / whole storage er jonno).
 4. Sources select kore **Start backup**.
 
-## Limits
+## Limits and big files
 
-- Telegram Bot API: max **50 MB per file** (bigger files are skipped and listed in `skipped-oversize.txt`).
-- Bot rate limit ~1 file/second per chat, so 10k files ≈ 3 hours.
-- Resume: every uploaded file is recorded in `ledger.jsonl`; re-runs skip them. **Reset history** clears it.
+- Telegram Bot API: max **50 MB per upload**. Files bigger than 45 MB are sent as
+  `name.part01of07`, `name.part02of07`, … (45 MB each) — nothing is skipped.
+- Merge parts later (all in one folder):
+
+  ```bash
+  cat "video.mp4.part"* > video.mp4        # Linux / Mac / Termux
+  copy /b video.mp4.part01of07+video.mp4.part02of07 video.mp4   # Windows
+  ```
+
+- `split-files.txt` (uploaded at the end) lists every split file with its part count.
+- Bot rate limit ~1 upload/second per chat, so 10k files ≈ 3 hours.
+- Resume: every uploaded file/part is recorded in `ledger.jsonl`; re-runs skip them.
+  **Reset history** clears it.
 
 ## Build
 
